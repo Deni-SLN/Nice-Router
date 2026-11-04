@@ -1,7 +1,7 @@
 export default {
   id: "nous-research",
   priority: 110,
-  alias: "nous",
+  alias: "nous-research",
   passthroughModels: true,
   
   

@@ -12,9 +12,18 @@ const MEDIA_ONLY_ALIASES = {
 
 const ALIAS_TO_PROVIDER_ID = { ...MEDIA_ONLY_ALIASES };
 for (const entry of REGISTRY) {
+  if (entry.alias && !ALIAS_TO_PROVIDER_ID[entry.alias]) {
+    ALIAS_TO_PROVIDER_ID[entry.alias] = entry.id;
+  }
+  for (const a of entry.aliases || []) {
+    if (!ALIAS_TO_PROVIDER_ID[a]) {
+      ALIAS_TO_PROVIDER_ID[a] = entry.id;
+    }
+  }
+}
+// Canonical provider ID always takes precedence and maps strictly to itself
+for (const entry of REGISTRY) {
   ALIAS_TO_PROVIDER_ID[entry.id] = entry.id;
-  if (entry.alias) ALIAS_TO_PROVIDER_ID[entry.alias] = entry.id;
-  for (const a of entry.aliases || []) ALIAS_TO_PROVIDER_ID[a] = entry.id;
 }
 
 const BUILTIN_MODEL_ALIASES = {

@@ -170,6 +170,8 @@ const OAUTH_TEST_CONFIG = {
     refreshable: true,
     useApiKey: true,
   },
+  "minimax-code": { checkExpiry: true, refreshable: true },
+  "minimax-code-global": { checkExpiry: true, refreshable: true },
 };
 
 /**

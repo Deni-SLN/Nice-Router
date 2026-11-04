@@ -53,7 +53,7 @@ export const FILTERS = {
   "airforce-free": (models) =>
     (Array.isArray(models) ? models : [])
       .filter((m) => (m.tier === "free" || m.id?.endsWith(":free")) && m.supports_chat === true && (!m.media_type || m.media_type === "chat" || m.media_type === "text"))
-      .map((m) => ({ id: m.id, name: m.name || m.id, contextLength: m.context_length }))
+      .map((m) => ({ id: m.id, name: m.name || m.id, contextLength: m.context_length || m.max_tokens }))
       .sort((a, b) => String(a.id).localeCompare(String(b.id))),
 
   "nous-free": normalizeNousFreeModels,

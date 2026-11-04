@@ -28,10 +28,13 @@ export default {
     headers: {
       "HTTP-Referer": "https://endpoint-proxy.local",
       "X-Title": "Endpoint Proxy",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
     },
     forceStream: true,
   },
   models: [
+    { id: "deepseek-v3", name: "DeepSeek V3", contextLength: 131072 },
+    { id: "llama-instant", name: "Llama Instant (Free)", contextLength: 131072 },
     { id: "gpt-oss-120b", name: "GPT-OSS 120B (Free)", contextLength: 131072 },
     { id: "gpt-oss-20b", name: "GPT-OSS 20B (Free)", contextLength: 131072 },
     { id: "kimi-k2.7-code", name: "Kimi K2.7 Code (Free)", contextLength: 262144 },

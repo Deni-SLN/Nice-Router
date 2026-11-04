@@ -908,8 +908,29 @@ case "llm7": {
         }, effectiveProxy);
         return { valid: res.ok, error: res.ok ? null : "Invalid API key", refreshed: false };
       }
-      default:
+      case "api-airforce": {
+        const res = await fetchWithConnectionProxy("https://api.airforce/v1/models", {
+          headers: {
+            Authorization: `Bearer ${connection.apiKey}`,
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+          },
+        }, effectiveProxy);
+        return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
+      }
+      default: {
+        const provConfig = PROVIDERS[connection.provider] || AI_PROVIDERS[connection.provider];
+        if (provConfig?.validateUrl) {
+          const res = await fetchWithConnectionProxy(provConfig.validateUrl, {
+            headers: {
+              Authorization: `Bearer ${connection.apiKey}`,
+              "User-Agent": "Mozilla/5.0",
+              ...(provConfig.headers || {}),
+            },
+          }, effectiveProxy);
+          return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
+        }
         return { valid: false, error: "Provider test not supported" };
+      }
     }
   } catch (err) {
     return { valid: false, error: err.message };

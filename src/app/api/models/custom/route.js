@@ -73,23 +73,41 @@ export async function POST(request) {
 }
 
 // DELETE /api/models/custom?providerAlias=xxx&id=yyy&type=zzz or ?providerAlias=xxx&all=true
+// Also supports JSON body: { providerAlias, ids: string[], type?: string }
 export async function DELETE(request) {
   try {
     const { searchParams } = new URL(request.url);
-    const providerAlias = searchParams.get("providerAlias");
+    const providerAliasParam = searchParams.get("providerAlias");
     const isAll = searchParams.get("all") === "true";
-    if (isAll && providerAlias) {
-      await clearCustomModelsByProvider(providerAlias);
+    if (isAll && providerAliasParam) {
+      await clearCustomModelsByProvider(providerAliasParam);
       return NextResponse.json({ success: true, cleared: true });
     }
 
-    const id = searchParams.get("id");
-    const type = searchParams.get("type") || "llm";
-    if (!providerAlias || !id) {
-      return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
+    const idParam = searchParams.get("id");
+    const typeParam = searchParams.get("type") || "llm";
+    if (providerAliasParam && idParam) {
+      await deleteCustomModel({ providerAlias: providerAliasParam, id: idParam, type: typeParam });
+      return NextResponse.json({ success: true });
     }
-    await deleteCustomModel({ providerAlias, id, type });
-    return NextResponse.json({ success: true });
+
+    const contentType = request.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      const body = await request.json();
+      const { providerAlias, ids, type = "llm" } = body || {};
+      if (!providerAlias || !Array.isArray(ids)) {
+        return NextResponse.json({ error: "providerAlias and ids[] required" }, { status: 400 });
+      }
+      let deleted = 0;
+      for (const modelId of ids) {
+        if (!modelId) continue;
+        await deleteCustomModel({ providerAlias, id: modelId, type });
+        deleted++;
+      }
+      return NextResponse.json({ success: true, deleted });
+    }
+
+    return NextResponse.json({ error: "providerAlias and id required" }, { status: 400 });
   } catch (error) {
     console.log("Error deleting custom model:", error);
     return NextResponse.json({ error: "Failed to delete custom model" }, { status: 500 });

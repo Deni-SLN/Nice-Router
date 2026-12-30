@@ -175,6 +175,8 @@ export default function CompatibleModelsSection({
   const [tierFilter, setTierFilter] = useState("all"); // 'all' | 'free' | 'paid'
   const [freeFirst, setFreeFirst] = useState(false);
   const [autoHideFailed, setAutoHideFailed] = useState(true);
+  const [autoDeleteFailed, setAutoDeleteFailed] = useState(false);
+  const [deletingFailed, setDeletingFailed] = useState(false);
 
   // Auto-Fetch & Auto-Sync Switches
   const [autoFetchUpstream, setAutoFetchUpstream] = useState(true);
@@ -269,6 +271,102 @@ export default function CompatibleModelsSection({
     return allModels.filter((m) => !disabledModelIds.includes(m.id)).length;
   }, [allModels, disabledModelIds]);
 
+  const failedModels = useMemo(() => {
+    return allModels.filter((m) => modelTestResults[m.id] === "error");
+  }, [allModels, modelTestResults]);
+
+  const hiddenDeletableModels = useMemo(() => {
+    return allModels.filter((m) => disabledModelIds.includes(m.id) && (m.source === "custom" || Boolean(m.alias)));
+  }, [allModels, disabledModelIds]);
+
+  const deleteModelBatch = async (modelsToDelete) => {
+    const customIds = modelsToDelete.filter((m) => m.source === "custom").map((m) => m.id);
+    const aliasModels = modelsToDelete.filter((m) => m.source !== "custom" && m.alias);
+    const builtInToHide = modelsToDelete.filter((m) => m.source === "builtin");
+
+    if (customIds.length > 0) {
+      await fetch("/api/models/custom", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          providerAlias: providerStorageAlias,
+          ids: customIds,
+          type: "llm",
+        }),
+      });
+    }
+
+    for (const m of aliasModels) {
+      if (onDeleteAlias) await onDeleteAlias(m.alias);
+    }
+
+    if (builtInToHide.length > 0 && onDisableModel) {
+      for (const m of builtInToHide) {
+        await onDisableModel(m.id);
+      }
+    }
+
+    if (onEnableModel) {
+      for (const m of modelsToDelete) {
+        if ((m.source === "custom" || m.alias) && disabledModelIds.includes(m.id)) {
+          await onEnableModel(m.id);
+        }
+      }
+    }
+
+    if (customIds.length > 0 && fetchCustomModels) {
+      await fetchCustomModels();
+    }
+
+    setModelTestResults((prev) => {
+      const next = { ...prev };
+      for (const m of modelsToDelete) {
+        if (m.source === "custom" || m.alias) {
+          delete next[m.id];
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteFailedModels = async () => {
+    if (failedModels.length === 0 || deletingFailed) return;
+    const deletableCount = failedModels.filter((m) => m.source === "custom" || m.alias).length;
+    const builtInCount = failedModels.length - deletableCount;
+    const confirmMsg = builtInCount > 0 && deletableCount > 0
+      ? `Hapus ${deletableCount} model kustom yang gagal dan sembunyikan ${builtInCount} model bawaan yang gagal?`
+      : deletableCount > 0
+      ? `Hapus ${deletableCount} model yang gagal?`
+      : `Sembunyikan ${builtInCount} model bawaan yang gagal?`;
+
+    if (!confirm(confirmMsg)) return;
+
+    setDeletingFailed(true);
+    try {
+      await deleteModelBatch(failedModels);
+    } catch (err) {
+      console.log("Error deleting failed models:", err);
+    } finally {
+      setDeletingFailed(false);
+    }
+  };
+
+  const handleDeleteHiddenModels = async () => {
+    if (hiddenDeletableModels.length === 0 || deletingFailed) return;
+    if (!confirm(`Hapus ${hiddenDeletableModels.length} model tersembunyi (kustom/impor) secara permanen?`)) {
+      return;
+    }
+
+    setDeletingFailed(true);
+    try {
+      await deleteModelBatch(hiddenDeletableModels);
+    } catch (err) {
+      console.log("Error deleting hidden models:", err);
+    } finally {
+      setDeletingFailed(false);
+    }
+  };
+
   // Test single model
   const handleTestModel = async (modelId) => {
     if (testingModelId) return;
@@ -283,12 +381,20 @@ export default function CompatibleModelsSection({
       const ok = data.ok === true;
       setModelTestResults((prev) => ({ ...prev, [modelId]: ok ? "ok" : "error" }));
 
-      if (!ok && autoHideFailed && onDisableModel) {
-        onDisableModel(modelId);
+      if (!ok) {
+        const targetModel = allModels.find((m) => m.id === modelId);
+        if (autoDeleteFailed && targetModel) {
+          await deleteModelBatch([targetModel]);
+        } else if (autoHideFailed && onDisableModel) {
+          onDisableModel(modelId);
+        }
       }
     } catch {
       setModelTestResults((prev) => ({ ...prev, [modelId]: "error" }));
-      if (autoHideFailed && onDisableModel) {
+      const targetModel = allModels.find((m) => m.id === modelId);
+      if (autoDeleteFailed && targetModel) {
+        await deleteModelBatch([targetModel]);
+      } else if (autoHideFailed && onDisableModel) {
         onDisableModel(modelId);
       }
     } finally {
@@ -302,11 +408,14 @@ export default function CompatibleModelsSection({
     testCancelRef.current = false;
     setIsTestingBatch(true);
 
-    const modelsToTest = filteredModels.filter((m) => !disabledModelIds.includes(m.id));
+    const modelsToTest = visibilityFilter === "hidden"
+      ? filteredModels
+      : filteredModels.filter((m) => !disabledModelIds.includes(m.id));
     setTestProgress({ current: 0, total: modelsToTest.length });
 
     const concurrency = 3;
     let index = 0;
+    const failedDuringBatch = [];
 
     const worker = async () => {
       while (index < modelsToTest.length) {
@@ -324,12 +433,18 @@ export default function CompatibleModelsSection({
           const ok = data.ok === true;
           setModelTestResults((prev) => ({ ...prev, [current.id]: ok ? "ok" : "error" }));
 
-          if (!ok && autoHideFailed && onDisableModel) {
-            onDisableModel(current.id);
+          if (!ok) {
+            if (autoDeleteFailed) {
+              failedDuringBatch.push(current);
+            } else if (autoHideFailed && onDisableModel) {
+              onDisableModel(current.id);
+            }
           }
         } catch {
           setModelTestResults((prev) => ({ ...prev, [current.id]: "error" }));
-          if (autoHideFailed && onDisableModel) {
+          if (autoDeleteFailed) {
+            failedDuringBatch.push(current);
+          } else if (autoHideFailed && onDisableModel) {
             onDisableModel(current.id);
           }
         } finally {
@@ -341,8 +456,14 @@ export default function CompatibleModelsSection({
       }
     };
 
-    await Promise.all(Array.from({ length: concurrency }, worker));
-    setIsTestingBatch(false);
+    try {
+      await Promise.all(Array.from({ length: concurrency }, worker));
+      if (autoDeleteFailed && failedDuringBatch.length > 0) {
+        await deleteModelBatch(failedDuringBatch);
+      }
+    } finally {
+      setIsTestingBatch(false);
+    }
   };
 
   const handleCancelTestAll = () => {
@@ -619,6 +740,17 @@ export default function CompatibleModelsSection({
             />
             <span>Sembunyikan otomatis model yang gagal</span>
           </label>
+
+          {/* Auto-delete failed checkbox */}
+          <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-text-muted hover:text-text-main select-none">
+            <input
+              type="checkbox"
+              checked={autoDeleteFailed}
+              onChange={(e) => setAutoDeleteFailed(e.target.checked)}
+              className="accent-red-500 size-3.5 rounded"
+            />
+            <span>Hapus otomatis model yang gagal</span>
+          </label>
         </div>
 
         {/* Right: Actions & Counters */}
@@ -646,6 +778,30 @@ export default function CompatibleModelsSection({
               Uji Semua
             </button>
           )}
+
+          {/* Delete Failed Models Button */}
+          <button
+            onClick={handleDeleteFailedModels}
+            disabled={failedModels.length === 0 || deletingFailed || isTestingBatch}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-red-500/40 bg-red-500/10 text-red-500 text-xs font-semibold hover:bg-red-500/20 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title="Hapus semua model yang gagal uji"
+          >
+            <span className="material-symbols-outlined text-[15px]">delete_forever</span>
+            {deletingFailed
+              ? "Menghapus..."
+              : `Hapus Model Gagal${failedModels.length > 0 ? ` (${failedModels.length})` : ""}`}
+          </button>
+
+          {/* Delete Hidden Custom Models Button */}
+          <button
+            onClick={handleDeleteHiddenModels}
+            disabled={hiddenDeletableModels.length === 0 || deletingFailed || isTestingBatch}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-500 text-xs font-semibold hover:bg-amber-500/20 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            title="Hapus semua model kustom yang sedang tersembunyi"
+          >
+            <span className="material-symbols-outlined text-[15px]">visibility_off</span>
+            {`Hapus Tersembunyi${hiddenDeletableModels.length > 0 ? ` (${hiddenDeletableModels.length})` : ""}`}
+          </button>
 
           {/* Bulk Visibility Actions */}
           {onEnableAll && (
